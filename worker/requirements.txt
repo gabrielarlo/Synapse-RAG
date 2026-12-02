@@ -3,3 +3,4 @@ psycopg-pool>=3.2
 pydantic-settings>=2.5
 httpx>=0.27
 pypdf>=4.0
+lightrag-hku>=1.5.8

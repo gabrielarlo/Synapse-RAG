@@ -53,7 +53,7 @@ def triage_question(ollama, question: str, log) -> Triage:
     return t
 
 
-def retrieve(ollama, store, scope: Scope, question: str, limit: int = 5) -> list[dict]:
+def retrieve(ollama, store, scope: Scope, question: str, limit: int = 2) -> list[dict]:
     vec = ollama.embed([question])[0]
     return store.search(vec, scope, limit=limit)
 
@@ -70,6 +70,8 @@ def build_smalltalk_prompt(question: str, history: str = "") -> str:
 
 def build_prompt(question: str, chunks: list[dict], history: str, *, faq: bool = False) -> str:
     ctx = "\n---\n".join(c["content"] for c in chunks) or "(no matching documents)"
+    if len(ctx) > 1500:
+        ctx = ctx[:1500] + "\n[truncated]"
     hist = f"Conversation so far:\n{history}\n\n" if history else ""
     if faq:
         instruction = (

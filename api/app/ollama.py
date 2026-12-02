@@ -19,12 +19,13 @@ DOC_CATEGORIES = {
 class Ollama:
     def __init__(self, base_url: str, gen_model: str, embed_model: str,
                  decision_model: str, timeout_s: float = 60.0,
-                 vision_model: str = "") -> None:
+                 vision_model: str = "", num_predict: int = 512) -> None:
         self.base = base_url.rstrip("/")
         self.gen_model = gen_model
         self.embed_model = embed_model
         self.decision_model = decision_model
         self.vision_model = vision_model
+        self.num_predict = num_predict
         self._http = httpx.Client(timeout=timeout_s)
 
     def healthy(self) -> bool:

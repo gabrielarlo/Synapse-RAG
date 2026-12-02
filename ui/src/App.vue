@@ -1,5 +1,6 @@
 <template>
   <div class="flex h-screen overflow-hidden">
+    <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-indigo-600 focus:text-white focus:shadow-pop focus:outline focus:outline-2 focus:outline-indigo-400">Skip to main content</a>
     <div
       v-if="loggedIn && mobileOpen"
       class="fixed inset-0 z-30 bg-slate-900/40 backdrop-blur-sm md:hidden"
@@ -8,6 +9,8 @@
     ></div>
     <aside
       v-if="loggedIn"
+      ref="sidebarRef"
+      :aria-modal="mobileOpen ? 'true' : undefined"
       :aria-label="sidebarCollapsed ? 'Primary navigation collapsed' : 'Primary navigation'"
       class="shrink-0 h-screen sticky top-0 flex flex-col overflow-y-auto text-slate-200 bg-gradient-to-b from-slate-950 via-slate-900 to-indigo-950 transition-all duration-200 ease-out max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:w-60 md:translate-x-0"
       :class="[
@@ -65,6 +68,7 @@
         class="bg-white/80 dark:bg-slate-900/80 backdrop-blur border-b border-slate-200 dark:border-slate-700 px-4 md:px-6 py-3 flex items-center gap-3 shrink-0"
       >
         <button
+          ref="menuBtn"
           type="button"
           @click="mobileOpen = !mobileOpen"
           :aria-label="mobileOpen ? 'Close navigation' : 'Open navigation'"
@@ -87,7 +91,7 @@
         <ThemeToggle />
         <span class="text-xs text-slate-400 hidden sm:block shrink-0">API: {{ apiBase }}</span>
       </header>
-      <main class="flex-1 overflow-y-auto p-4 md:p-6 pb-24 flex flex-col min-h-0">
+      <main ref="mainContent" id="main-content" tabindex="-1" class="flex-1 overflow-y-auto p-4 md:p-6 pb-24 flex flex-col min-h-0 outline-none">
         <RouterView class="flex-1 flex flex-col min-h-0" />
       </main>
     </div>
@@ -139,6 +143,9 @@ const pageTitle = computed(() => titles[route.path] || 'Dashboard')
 const showFab = computed(() => loggedIn.value && route.path !== '/chat')
 const popupOpen = ref(false)
 const fabBtn = ref(null)
+const sidebarRef = ref(null)
+const menuBtn = ref(null)
+const mainContent = ref(null)
 const SIDEBAR_KEY = 'sidebar_collapsed'
 const sidebarCollapsed = ref(false)
 const mobileOpen = ref(false)
@@ -156,6 +163,40 @@ if (typeof window !== 'undefined') {
   window.addEventListener('resize', () => {
     if (window.innerWidth >= 768) mobileOpen.value = false
   })
+
+  // Mobile drawer: focus first link on open, trap Tab inside, restore focus on close.
+  watch(mobileOpen, (open) => {
+    if (open) {
+      nextTick(() => {
+        const first = sidebarRef.value?.querySelector('a, button')
+        first?.focus()
+      })
+    } else {
+      menuBtn.value?.focus()
+    }
+  })
+  function onDrawerKeydown(e) {
+    if (!mobileOpen.value) return
+    if (e.key === 'Tab') {
+      const el = sidebarRef.value
+      if (!el) return
+      const focusables = [...el.querySelectorAll('a, button, [tabindex]:not([tabindex="-1"])')]
+        .filter((n) => !n.disabled && n.offsetParent !== null)
+      if (!focusables.length) return
+      const first = focusables[0]
+      const last = focusables[focusables.length - 1]
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', onDrawerKeydown)
+  }
 }
 function togglePopup() {
   popupOpen.value = !popupOpen.value
@@ -165,7 +206,7 @@ function closePopup() {
   popupOpen.value = false
   fabBtn.value?.focus()
 }
-watch(() => route.path, () => { popupOpen.value = false; mobileOpen.value = false })
+watch(() => route.path, () => { popupOpen.value = false; mobileOpen.value = false; nextTick(() => mainContent.value?.focus()) })
 const loggedIn = computed(() => route.path !== '/login' && !!localStorage.getItem('access_token'))
 const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 

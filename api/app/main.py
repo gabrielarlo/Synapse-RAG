@@ -14,8 +14,10 @@ from .sessions import SessionStore
 from .store import InMemoryStore
 
 
-def create_app(store=None, sessions=None, ollama=None) -> FastAPI:
+def create_app(store=None, sessions=None, ollama=None,
+                lightrag_manager=None) -> FastAPI:
     settings = load_settings()
+    settings.apply_lightrag_env()
     app = FastAPI(
         title="Synapse-RAG",
         description="Multi-tenant RAG API. Internal routes use JWT Bearer auth; "
@@ -49,11 +51,17 @@ def create_app(store=None, sessions=None, ollama=None) -> FastAPI:
     if ollama is None:
         ollama = Ollama(settings.OLLAMA_URL, settings.OLLAMA_GEN_MODEL,
                         settings.OLLAMA_EMBED_MODEL, settings.OLLAMA_DECISION_MODEL,
-                        vision_model=settings.OLLAMA_VISION_MODEL)
+                        vision_model=settings.OLLAMA_VISION_MODEL,
+                        num_predict=settings.OLLAMA_NUM_PREDICT)
+
+    if lightrag_manager is None and settings.LIGHTRAG_ENABLED:
+        from .lightrag_manager import LightRAGManager
+        lightrag_manager = LightRAGManager(settings)
 
     app.state.ctx = {"settings": settings, "store": store, "sessions": sessions,
                      "ollama": ollama, "login_limiter": RateLimiter(),
-                     "faq_limiter": RateLimiter()}
+                     "faq_limiter": RateLimiter(),
+                     "lightrag_manager": lightrag_manager}
     for r in (health, auth, accounts, documents, chat, admin, external):
         app.include_router(r.router)
 

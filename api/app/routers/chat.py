@@ -17,7 +17,7 @@ EXPIRY_NOTICE = (" Note: your previous session context expired after 30 minutes"
 
 
 @router.post("", response_model=ChatOut)
-def chat(body: ChatIn, request: Request, user: User = Depends(authed)):
+async def chat(body: ChatIn, request: Request, user: User = Depends(authed)):
     c = request.app.state.ctx
     if body.account_id is not None:
         scope = resolve_scope(request, body.account_id, user)
@@ -72,7 +72,20 @@ def chat(body: ChatIn, request: Request, user: User = Depends(authed)):
             # FAQ style for account-scoped RAG only; internal (account_id is None)
             # and audit (handled above) keep the plain grounded prompt.
             use_faq = scope.account_id is not None
-            answer = c["ollama"].generate(build_prompt(body.question, chunks, history, faq=use_faq))
+            _prompt = build_prompt(body.question, chunks, history, faq=use_faq)
+            mgr = c.get("lightrag_manager")
+            if (mgr is not None and c["settings"].LIGHTRAG_ENABLED):
+                workspace = scope.account_id if scope.account_id is not None else "__internal__"
+                try:
+                    from lightrag import QueryParam
+                    lr = await mgr.get(workspace)
+                    answer = await lr.aquery(
+                        body.question,
+                        param=QueryParam(mode=c["settings"].LIGHTRAG_QUERY_MODE))
+                except Exception:
+                    answer = c["ollama"].generate(_prompt)
+            else:
+                answer = c["ollama"].generate(_prompt)
     except PermissionError:
         raise HTTPException(403, "session belongs to another user or account")
     except BackendDown:
@@ -96,6 +109,8 @@ def chat(body: ChatIn, request: Request, user: User = Depends(authed)):
     # A2UI: deterministic surface from retrieval + triage, plus any
     # agent-emitted ```a2ui fence the generator included.
     answer_clean, llm_surface = extract_a2ui_from_text(answer)
+    if len(answer_clean) > 2000:
+        answer_clean = answer_clean[:2000].rstrip() + "…"
     # store the raw clean answer; prefix/notice are response-only
     deterministic = build_chat_surface(
         session_id=sid, answer=answer_clean, chunks=chunks,

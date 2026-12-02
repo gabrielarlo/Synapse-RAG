@@ -18,7 +18,7 @@ router = APIRouter(prefix="/ext/faq", tags=["external"])
              description="Stateless RAG for third-party integrators. "
                          "Authenticate with X-API-Key and X-API-Secret headers. "
                          "Answers only from the credential-bound account's own documents.")
-def faq(body: FaqIn, request: Request,
+async def faq(body: FaqIn, request: Request,
         x_api_key: str = Header(default="", description="API key (key_id, e.g. sk_...)"),
         x_api_secret: str = Header(default="", description="API secret (plaintext)")):
     c = request.app.state.ctx
@@ -54,14 +54,31 @@ def faq(body: FaqIn, request: Request,
         if is_smalltalk(body.question):
             answer_raw = c["ollama"].generate(build_smalltalk_prompt(body.question, ""))
             answer, llm_surface = extract_a2ui_from_text(answer_raw)
+            if len(answer) > 2000:
+                answer = answer[:2000].rstrip() + "…"
             a2ui = merge_surfaces(None, llm_surface)
             c["store"].log(actor=f"ext:{x_api_key[:6]}", action="question",
                              account_id=cred["account_id"], detail=body.question[:200])
             return FaqOut(answer=answer, category="external_faq", a2ui=a2ui)
         else:
             chunks = retrieve(c["ollama"], c["store"], scope, body.question)
-            answer_raw = c["ollama"].generate(build_prompt(body.question, chunks, "", faq=True))
+            mgr = c.get("lightrag_manager")
+            if mgr is not None and c["settings"].LIGHTRAG_ENABLED:
+                try:
+                    from lightrag import QueryParam
+                    lr = await mgr.get(cred["account_id"])
+                    answer_raw = await lr.aquery(
+                        body.question,
+                        param=QueryParam(mode=c["settings"].LIGHTRAG_QUERY_MODE))
+                except Exception:
+                    answer_raw = c["ollama"].generate(
+                        build_prompt(body.question, chunks, "", faq=True))
+            else:
+                answer_raw = c["ollama"].generate(
+                    build_prompt(body.question, chunks, "", faq=True))
             answer, llm_surface = extract_a2ui_from_text(answer_raw)
+            if len(answer) > 2000:
+                answer = answer[:2000].rstrip() + "…"
             deterministic = build_chat_surface(
                 session_id=None, answer=answer, chunks=chunks,
                 category="external_faq", escalated=False, department=None)

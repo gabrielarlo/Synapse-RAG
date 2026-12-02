@@ -95,7 +95,7 @@ async def upload(request: Request, account_id: str | None = None,
 
 
 @router.put("/{document_id}", response_model=dict)
-def replace(document_id: str, request: Request, filename: str | None = None,
+async def replace(document_id: str, request: Request, filename: str | None = None,
             file: UploadFile = File(...), user: User = Depends(authed)):
     """Replace a document's content: version + 1, old vectors dropped, re-queued."""
     c = request.app.state.ctx
@@ -138,6 +138,15 @@ def replace(document_id: str, request: Request, filename: str | None = None,
             except OSError:
                 shutil.copy2(dest, backup)
         os.replace(tmp, dest)
+        # LightRAG side cleanup of the old version (best-effort)
+        mgr = c.get("lightrag_manager")
+        if mgr is not None and c["settings"].LIGHTRAG_ENABLED:
+            workspace = doc["account_id"] if doc.get("account_id") else "__internal__"
+            try:
+                lr = await mgr.get(workspace)
+                await lr.adelete_by_doc_id(did)
+            except Exception:  # noqa: BLE001
+                pass
         try:
             res = store.replace_document(did, filename)
             if res is None:
@@ -173,7 +182,7 @@ def replace(document_id: str, request: Request, filename: str | None = None,
 
 
 @router.post("/{document_id}/transfer", response_model=dict)
-def transfer(document_id: str, body: TransferIn, request: Request,
+async def transfer(document_id: str, body: TransferIn, request: Request,
              user: User = Depends(authed)):
     c = request.app.state.ctx
     store = c["store"]
@@ -193,6 +202,15 @@ def transfer(document_id: str, body: TransferIn, request: Request,
     if user.role != "admin" and not store.is_member(user.id, target):
         raise HTTPException(403, "not assigned to target account")
     with _lock_for(did):
+        # LightRAG: remove from source workspace (best-effort); target re-ingests via job if any
+        mgr = c.get("lightrag_manager")
+        if mgr is not None and c["settings"].LIGHTRAG_ENABLED:
+            src_ws = doc["account_id"] if doc.get("account_id") else "__internal__"
+            try:
+                lr = await mgr.get(src_ws)
+                await lr.adelete_by_doc_id(did)
+            except Exception:  # noqa: BLE001
+                pass
         try:
             res = store.transfer_document(did, target)
         except ValueError as e:
@@ -207,7 +225,7 @@ def transfer(document_id: str, body: TransferIn, request: Request,
 
 
 @router.delete("/{document_id}", response_model=dict)
-def remove(document_id: str, request: Request, user: User = Depends(authed)):
+async def remove(document_id: str, request: Request, user: User = Depends(authed)):
     """Remove a document with its vectors and jobs."""
     c = request.app.state.ctx
     store = c["store"]
@@ -225,6 +243,15 @@ def remove(document_id: str, request: Request, user: User = Depends(authed)):
         _unlink(dest)
         for leftover in glob.glob(f"{dest}.bak.*"):
             _unlink(leftover)
+        # LightRAG side cleanup (best-effort)
+        mgr = c.get("lightrag_manager")
+        if mgr is not None and c["settings"].LIGHTRAG_ENABLED:
+            workspace = doc["account_id"] if doc.get("account_id") else "__internal__"
+            try:
+                lr = await mgr.get(workspace)
+                await lr.adelete_by_doc_id(did)
+            except Exception:  # noqa: BLE001
+                pass
 
     store.log(actor=user.username, action="delete",
               account_id=doc["account_id"], detail=name)

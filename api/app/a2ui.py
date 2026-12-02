@@ -101,15 +101,22 @@ def build_chat_surface(
     # Citations — List of source snippets (scoped, never leaks other tenants)
     if chunks:
         seen = []
-        for c in chunks[:5]:
+        seen_docs = set()
+        for c in chunks:
+            did = c.get("document_id")
+            if did in seen_docs:
+                continue
             # content is already scope-filtered by retrieve(); trim for UI
             snippet = (c.get("content") or "")[:180].strip()
             if snippet:
+                seen_docs.add(did)
                 seen.append({
                     "snippet": snippet,
                     "category": c.get("category") or category,
                     "document_id": c.get("document_id", "")[:8],
                 })
+            if len(seen) >= 3:
+                break
         if seen:
             components.append({
                 "id": "sources",

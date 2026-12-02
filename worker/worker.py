@@ -13,6 +13,7 @@ if not os.path.isdir(_api_dir):
     # container layout: worker.py sits beside the app/ package (/srv)
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import asyncio  # noqa: E402
 from app.ollama import Ollama  # noqa: E402
 from app.rag import chunk_text  # noqa: E402
 from app.store import Chunk  # noqa: E402
@@ -61,12 +62,22 @@ def file_text(document_id: str, filename: str, ollama=None) -> str:
     return ""
 
 
-def run_once(store, ollama) -> bool:
+def run_once(store, ollama, lightrag_manager=None) -> bool:
     job = store.claim_job()
     if job is None:
         return False
     try:
         text = file_text(job["document_id"], job.get("filename", ""), ollama)
+        # LightRAG path (optional): insert into account workspace when enabled.
+        if lightrag_manager is not None:
+            workspace = job["account_id"] if job["account_id"] is not None else "__internal__"
+            async def _insert():
+                lr = await lightrag_manager.get(workspace)
+                await lr.ainsert(text, ids=job["document_id"])
+            try:
+                asyncio.run(_insert())
+            except Exception:  # noqa: BLE001 — fall back to cosine path
+                traceback.print_exc()
         parts = chunk_text(text)
         chunks = [Chunk(content=c, embedding=e) for c, e in
                   zip(parts, ollama.embed(parts))]
@@ -91,6 +102,10 @@ def main() -> None:
     from app.config import load_settings
     from app.db import PostgresStore
     settings = load_settings()
+    try:
+        settings.apply_lightrag_env()
+    except Exception:  # noqa: BLE001
+        pass
     store = None
     for _ in range(30):  # external PG may not be up yet at boot
         try:
@@ -106,9 +121,18 @@ def main() -> None:
                     os.environ.get("OLLAMA_DECISION_MODEL", ""),
                     vision_model=os.environ.get("OLLAMA_VISION_MODEL")
                     or settings.OLLAMA_VISION_MODEL)
+    lightrag_manager = None
+    if getattr(settings, "LIGHTRAG_ENABLED", True):
+        try:
+            sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "api"))
+            from app.lightrag_manager import LightRAGManager  # noqa: E402
+            lightrag_manager = LightRAGManager(settings)
+        except Exception as e:  # noqa: BLE001
+            print(f"worker: lightrag unavailable ({e})", flush=True)
+            lightrag_manager = None
     while True:
         try:
-            if not run_once(store, ollama):
+            if not run_once(store, ollama, lightrag_manager):
                 time.sleep(2)
         except Exception:  # noqa: BLE001 — never let the poll loop die
             traceback.print_exc()
