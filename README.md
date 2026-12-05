@@ -194,4 +194,4 @@ The Compose UI is a static production build behind nginx. Rebuild the `ui` conta
 
 ## License
 
-No license file is currently included. Add a license before distributing the project.
+Proprietary. All rights reserved. See [LICENSE](LICENSE).
