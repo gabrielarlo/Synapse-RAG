@@ -13,6 +13,7 @@ A self-hosted, multi-tenant retrieval-augmented generation (RAG) service. Teams 
 - External FAQ API authenticated with an API key and secret
 - Account and credential administration, including rotation and revocation
 - Audit logging for sensitive operations and ingestion
+- Optional LightRAG engine for graph-enhanced retrieval (off by default, per-account workspaces)
 - Vue 3 management UI and FastAPI OpenAPI documentation
 
 ## Architecture
@@ -34,7 +35,7 @@ Ingestion worker
 - `worker/`: polls PostgreSQL ingestion jobs, extracts text, creates embeddings, and stores chunks
 - `infra/migrations/`: ordered SQL migrations, including pgvector and row-level security
 - `ui/`: Vue 3, Vue Router, Tailwind CSS, and Vite frontend
-- `tests/`: hermetic pytest suite with an in-memory store and fake Ollama
+- `tests/`: hermetic pytest suite with an in-memory store, fake Ollama, and fake LightRAG
 
 The internal request pipeline is authentication, authorization, `audit: ` prefix enforcement, decision-model triage, RLS-scoped retrieval, then generation. The external `POST /ext/faq` endpoint uses key/secret authentication and only retrieves public documents from the credential's account.
 
@@ -105,8 +106,15 @@ Important settings:
 | `CORS_ALLOW_ORIGINS` | Comma-separated browser origins allowed to call the API |
 | `SESSION_TTL_MIN` | Inactivity timeout for chat context, default 30 minutes |
 | `MAX_UPLOAD_MB` | Maximum upload size, default 50 MB |
+| `LIGHTRAG_ENABLED` | Enable LightRAG graph retrieval, default `false` |
+| `LIGHTRAG_QUERY_MODE` | LightRAG query mode (`naive` / `local` / `global` / `hybrid`), default `naive` |
+| `LIGHTRAG_GRAPH_EXTRACTION` | Enable LightRAG graph extraction on ingest, default `false` |
 
 Use a non-superuser PostgreSQL role in production. Superusers bypass row-level security. Keep `CORS_ALLOW_ORIGINS` restricted to trusted UI origins outside local development.
+
+## LightRAG (optional)
+
+Set `LIGHTRAG_ENABLED=true` in `.env` to use LightRAG for retrieval and ingestion. Each account gets an isolated workspace under the LightRAG storage path. The worker inserts chunks into LightRAG when enabled and keeps the pgvector cosine fallback. Use `LIGHTRAG_QUERY_MODE` to choose retrieval mode and `LIGHTRAG_GRAPH_EXTRACTION` to enable graph extraction (heavier, uses the generation model). Keep it `false` unless you need graph features.
 
 ## Docker operations
 
@@ -146,6 +154,7 @@ Internal endpoints use `Authorization: Bearer <access_token>`. Login at `POST /a
 | `POST /api/chat` | Ask a question against the selected account |
 | `GET /api/chat/sessions` | List the current user's chat sessions |
 | `GET /api/audit` | Admin-only audit trail |
+| `GET /api/credentials` / `POST /api/credentials` | Manage external API credentials (admin) |
 | `POST /ext/faq` | External FAQ generation using `X-API-Key` and `X-API-Secret` |
 
 The OpenAPI schema is available at `/openapi.json`, with Swagger UI at `/api/docs` and ReDoc at `/api/redoc`.
